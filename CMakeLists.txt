@@ -59,7 +59,14 @@ find_package(libjpeg-turbo CONFIG REQUIRED)
 find_package(PNG CONFIG REQUIRED)
 find_package(zlib REQUIRED)
 find_package(carbon-core CONFIG REQUIRED)
-find_package(OpenVDB REQUIRED)
+
+# OpenVDB carries NanoVdbSupport, which reads volumes. It is optional because the mobile
+# triplets do not carry VDB at all (requirement 19): the desktop default keeps it on, and a
+# mobile or test build turns it off and compiles NanoVdbSupport.cpp to nothing.
+option(IMAGEIO_OPENVDB "Build NanoVDB volume support (needs the openvdb port)" ON)
+if(IMAGEIO_OPENVDB)
+    find_package(OpenVDB REQUIRED)
+endif()
 
 target_include_directories(CcpImageIO
     PUBLIC
@@ -72,8 +79,11 @@ target_link_libraries(CcpImageIO PUBLIC
         $<IF:$<TARGET_EXISTS:libjpeg-turbo::turbojpeg>,libjpeg-turbo::turbojpeg,libjpeg-turbo::turbojpeg-static>
         PNG::PNG
         ZLIB::ZLIB
-        OpenVDB::openvdb
 )
+if(IMAGEIO_OPENVDB)
+    target_link_libraries(CcpImageIO PUBLIC OpenVDB::openvdb)
+endif()
+target_compile_definitions(CcpImageIO PUBLIC IMAGEIO_OPENVDB=$<BOOL:${IMAGEIO_OPENVDB}>)
 
 target_compile_options(CcpImageIO PRIVATE "${MATH_OPTIMIZE_FLAG}")
 

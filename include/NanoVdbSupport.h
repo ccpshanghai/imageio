@@ -2,6 +2,7 @@
 
 #pragma once
 
+#if IMAGEIO_OPENVDB
 #include "nanovdb/NanoVDB.h"
 #include "VtaHandler.h"
 
@@ -40,3 +41,4 @@ std::vector<uint8_t> NanoVDBToVTA( const std::vector<std::string>& vdbPaths, con
 std::vector<uint8_t> DownsampleVTA( const void* source, size_t sourceSize );
 
 }
+#endif  // IMAGEIO_OPENVDB

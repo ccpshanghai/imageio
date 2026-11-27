@@ -61,6 +61,56 @@ void AssertRoundTrips( PixelFormat format, uint32_t width, uint32_t height, uint
 	}
 }
 
+
+// A volume, for the 3D half of the handler. The same per-level seed as MakeAstc, so a mip that
+// lands in the wrong place shows up as a whole level of the wrong byte rather than as a subtle
+// difference.
+HostBitmap MakeVolume( PixelFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipCount, uint8_t seed )
+{
+	HostBitmap bitmap;
+	const BitmapDimensions dimensions( TEX_TYPE_3D, format, width, height, depth, mipCount );
+	EXPECT_TRUE( bitmap.CreateFromBitmapDimensions( dimensions ) );
+
+	for( uint32_t level = 0; level < bitmap.GetTrueMipCount(); ++level )
+	{
+		uint8_t* data = reinterpret_cast<uint8_t*>( bitmap.GetMipRawData( level ) );
+		const size_t size = bitmap.GetMipSize( level );
+		for( size_t i = 0; i < size; ++i )
+		{
+			data[i] = uint8_t( seed + level * 17 + ( i & 0x3F ) );
+		}
+	}
+	return bitmap;
+}
+
+void AssertVolumeRoundTrips( PixelFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipCount )
+{
+	const HostBitmap written = MakeVolume( format, width, height, depth, mipCount, 0x20 );
+	ASSERT_TRUE( written.IsValid() );
+
+	WriteMemoryStream out;
+	ASSERT_TRUE( SaveImage( L"synthetic.ktx2", written, out ) );
+
+	HostBitmap read;
+	ReadMemoryStream in( out.GetData(), out.GetDataSize() );
+	ASSERT_TRUE( ReadImage( in, LoadParameters( L"synthetic.ktx2" ), read ) );
+
+	EXPECT_EQ( TEX_TYPE_3D, read.GetType() );
+	EXPECT_EQ( written.GetFormat(), read.GetFormat() );
+	EXPECT_EQ( written.GetWidth(), read.GetWidth() );
+	EXPECT_EQ( written.GetHeight(), read.GetHeight() );
+	EXPECT_EQ( written.GetDepth(), read.GetDepth() );
+	EXPECT_EQ( written.GetTrueMipCount(), read.GetTrueMipCount() );
+
+	ASSERT_EQ( written.GetRawDataSize(), read.GetRawDataSize() );
+	for( uint32_t level = 0; level < written.GetTrueMipCount(); ++level )
+	{
+		const size_t size = written.GetMipSize( level );
+		EXPECT_EQ( 0, memcmp( written.GetMipRawData( level ), read.GetMipRawData( level ), size ) )
+			<< "level " << level << " of " << written.GetTrueMipCount();
+	}
+}
+
 // A header good enough to reach the check under test, so that each refusal test changes exactly
 // one field and cannot accidentally be refused for the wrong reason.
 std::vector<uint8_t> MinimalHeader( uint32_t vkFormat, uint32_t supercompression )
@@ -272,4 +322,50 @@ TEST( KtxHandler, ReadsAChainWhoseLevelSizesAreStatedIndependently )
 		EXPECT_EQ( uint8_t( 0x10 + level ),
 			*reinterpret_cast<const uint8_t*>( bitmap.GetMipRawData( level ) ) ) << "level " << level;
 	}
+}
+
+
+TEST( KtxHandler, RoundTripsTheUncompressedFormatsTheCacheShips )
+{
+	// What the mobile cache actually ships after requirement 9 and 13: 8-bit RGBA for colour and
+	// widened 24-bit sources, single channel masks, 16-bit UNORM, and half float for the lookup
+	// tables that used to be 32-bit float.
+	AssertRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 16, 8, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 16, 8, 3 );
+	AssertRoundTrips( PIXEL_FORMAT_R8_UNORM, 16, 8, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R16G16B16A16_UNORM, 8, 8, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R16_FLOAT, 1024, 1, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R16G16B16A16_FLOAT, 512, 1, 1 );
+}
+
+TEST( KtxHandler, RoundTripsAVolume )
+{
+	// pixelDepth is 0 in KTX2 for "not a volume", so a writer that forgets it produces a 2D file
+	// whose level sizes are a quarter of what the index says -- caught by the reader's size check
+	// rather than by this assertion, which wants the depth to survive as well.
+	AssertVolumeRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 4, 1 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 8, 3 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_R16_FLOAT, 32, 32, 32, 2 );
+}
+
+TEST( KtxHandler, RefusesACompressedVolumeByName )
+{
+	// The depth-sliced ASTC trial is a device question; nothing writes such a file yet, and
+	// reading one as if the blocks were uncompressed would give a bitmap of the wrong size.
+	std::vector<uint8_t> bytes = MinimalHeader( 157, 0 );
+	const uint32_t depth = 4;
+	memcpy( bytes.data() + 28, &depth, 4 );
+
+	const Result result = ReadHeaderOnly( bytes );
+	EXPECT_EQ( Result::HEADER_NOT_SUPPORTED, result.code );
+	EXPECT_NE( std::string::npos, std::string( result.GetErrorMessage() ).find( "pixelDepth" ) );
+}
+
+TEST( KtxHandler, SavingRefusesACompressedVolume )
+{
+	const BitmapDimensions volume( TEX_TYPE_3D, PIXEL_FORMAT_ASTC_4x4_UNORM, 8, 8, 4, 1 );
+	EXPECT_EQ( Result::SAVE_NOT_SUPPORTED, Ktx::IsSaveSupported( volume ).code );
+
+	const BitmapDimensions flat( TEX_TYPE_2D, PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, 1 );
+	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( flat ).code );
 }
