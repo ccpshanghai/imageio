@@ -377,23 +377,43 @@ TEST( KtxHandler, RoundTripsAVolume )
 	AssertVolumeRoundTrips( PIXEL_FORMAT_R16_FLOAT, 32, 32, 32, 2 );
 }
 
-TEST( KtxHandler, RefusesACompressedVolumeByName )
+TEST( KtxHandler, RoundTripsADepthSlicedAstcVolume )
 {
-	// The depth-sliced ASTC trial is a device question; nothing writes such a file yet, and
-	// reading one as if the blocks were uncompressed would give a bitmap of the wrong size.
+	// Each slice is a 2D image of ASTC blocks (Vulkan's 3D image of a 2D ASTC format). The
+	// sizes are the ones that go wrong first: 6x6 over 32 texels leaves a partial block, and the
+	// smaller levels halve the depth as well as the width and height.
+	AssertVolumeRoundTrips( PIXEL_FORMAT_ASTC_4x4_UNORM, 8, 8, 4, 1 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_ASTC_6x6_UNORM, 32, 32, 32, 6 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_ASTC_8x8_UNORM, 64, 64, 16, 7 );
+}
+
+TEST( KtxHandler, ReadsAnAstcVolumeLevelByItsSlicedSize )
+{
+	// A 4x4x4 volume of ASTC 4x4 holds one block per slice: 4 x 16 bytes. A reader that took the
+	// level as one 2D image would want 16 and refuse the file; one that ignored the depth would
+	// read a quarter of it.
 	std::vector<uint8_t> bytes = MinimalHeader( 157, 0 );
 	const uint32_t depth = 4;
 	memcpy( bytes.data() + 28, &depth, 4 );
+	const uint64_t offset = bytes.size(), length = 4 * 16;
+	memcpy( bytes.data() + 80, &offset, 8 );
+	memcpy( bytes.data() + 88, &length, 8 );
+	memcpy( bytes.data() + 96, &length, 8 );
+	bytes.resize( bytes.size() + length, 0x5a );
 
-	const Result result = ReadHeaderOnly( bytes );
-	EXPECT_EQ( Result::HEADER_NOT_SUPPORTED, result.code );
-	EXPECT_NE( std::string::npos, std::string( result.GetErrorMessage() ).find( "pixelDepth" ) );
+	HostBitmap read;
+	ReadMemoryStream in( bytes.data(), bytes.size() );
+	ASSERT_TRUE( ReadImage( in, LoadParameters( L"sliced.ktx2" ), read ) );
+	EXPECT_EQ( TEX_TYPE_3D, read.GetType() );
+	EXPECT_EQ( PIXEL_FORMAT_ASTC_4x4_UNORM, read.GetFormat() );
+	EXPECT_EQ( 4u, read.GetDepth() );
+	EXPECT_EQ( length, read.GetMipSize( 0 ) );
 }
 
-TEST( KtxHandler, SavingRefusesACompressedVolume )
+TEST( KtxHandler, SavesAVolumeOfABlockFormat )
 {
 	const BitmapDimensions volume( TEX_TYPE_3D, PIXEL_FORMAT_ASTC_4x4_UNORM, 8, 8, 4, 1 );
-	EXPECT_EQ( Result::SAVE_NOT_SUPPORTED, Ktx::IsSaveSupported( volume ).code );
+	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( volume ).code );
 
 	const BitmapDimensions flat( TEX_TYPE_2D, PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, 1 );
 	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( flat ).code );

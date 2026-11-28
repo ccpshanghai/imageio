@@ -130,12 +130,6 @@ uint32_t ToVkFormat( ImageIO::PixelFormat pixelFormat )
 	return 0;  // VK_FORMAT_UNDEFINED
 }
 
-bool IsBlockFormat( ImageIO::PixelFormat pixelFormat )
-{
-	const ImageIO::BitmapDimensions probe( 4, 4, 1, pixelFormat );
-	return probe.IsCompressed();
-}
-
 }  // namespace
 
 
@@ -241,17 +235,11 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 		return Result::INVALID_HEADER;
 	}
 
-	// KTX2 spells "not a 3D texture" as pixelDepth 0, so anything above 1 is a volume. Only
-	// uncompressed volumes are read: a 3D block format would need a writer to produce one first
-	// (the depth-sliced ASTC trial the M2 plan describes is measured on a device, not here, and
-	// nothing in the content pipeline emits it yet).
+	// KTX2 spells "not a 3D texture" as pixelDepth 0, so anything above 1 is a volume. A volume
+	// of a block format is depth-sliced: every slice is a 2D image of the format's blocks, which
+	// is what Vulkan's 3D image of an ASTC format holds and what GetMipSize counts (blocks across
+	// times blocks down times the level's depth). The handler carries no 3D block footprint.
 	const uint32_t depth = std::max( header.pixelDepth, 1u );
-	if( depth > 1 && IsBlockFormat( format ) )
-	{
-		return Result( Result::HEADER_NOT_SUPPORTED,
-			"KTX2 pixelDepth %u of a block format; this handler reads uncompressed volumes only",
-			header.pixelDepth );
-	}
 
 	// levelCount 0 means "generate the mip chain at load time", which nothing here does; one
 	// level is stored either way, so it is read as one and the caller gets what the file holds.
@@ -353,13 +341,9 @@ Result IsSaveSupported( const BitmapDimensions& bd )
 	{
 		return Result::SAVE_NOT_SUPPORTED;
 	}
-	// 2D and 3D, no arrays and no cube maps (those are M3's subject). Compressed volumes are not
-	// written for the same reason they are not read.
+	// 2D and 3D, no arrays and no cube maps (those are M3's subject). A 3D block format is
+	// written depth-sliced, the layout the reader takes.
 	if( ( bd.GetType() != TEX_TYPE_2D && bd.GetType() != TEX_TYPE_3D ) || bd.GetArraySize() > 1 )
-	{
-		return Result::SAVE_NOT_SUPPORTED;
-	}
-	if( bd.GetType() == TEX_TYPE_3D && IsBlockFormat( bd.GetFormat() ) )
 	{
 		return Result::SAVE_NOT_SUPPORTED;
 	}
