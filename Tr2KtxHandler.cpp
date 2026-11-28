@@ -69,16 +69,42 @@ struct FormatPair
 {
 	uint32_t vkFormat;
 	ImageIO::PixelFormat pixelFormat;
+	// KTX2's typeSize: the size of one channel of the payload, for endian conversion. A block
+	// format has no channels to swap, so the specification says 1 (section 3.3).
+	uint32_t channelBytes;
 };
 
+// The block formats this library transcodes to, and the uncompressed ones the mobile content
+// uses: the cache ships 8-bit RGBA and single channel masks, 16-bit UNORM for the one texture
+// that needs the precision, and half float for the lookup tables that used to be 32-bit float
+// (requirement 13). 24-bit RGB sources are widened to 8-bit RGBA before they get here, so there
+// is no RGB8 row: one fewer format for the engine to bind.
 const FormatPair s_formats[] = {
-	{ 157, ImageIO::PIXEL_FORMAT_ASTC_4x4_UNORM },
-	{ 158, ImageIO::PIXEL_FORMAT_ASTC_4x4_UNORM_SRGB },
-	{ 165, ImageIO::PIXEL_FORMAT_ASTC_6x6_UNORM },
-	{ 166, ImageIO::PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB },
-	{ 171, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM },
-	{ 172, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB },
+	{ 157, ImageIO::PIXEL_FORMAT_ASTC_4x4_UNORM,      1 },
+	{ 158, ImageIO::PIXEL_FORMAT_ASTC_4x4_UNORM_SRGB, 1 },
+	{ 165, ImageIO::PIXEL_FORMAT_ASTC_6x6_UNORM,      1 },
+	{ 166, ImageIO::PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 1 },
+	{ 171, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM,      1 },
+	{ 172, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB, 1 },
+	{ 9,   ImageIO::PIXEL_FORMAT_R8_UNORM,            1 },
+	{ 37,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM,      1 },
+	{ 43,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 1 },
+	{ 76,  ImageIO::PIXEL_FORMAT_R16_FLOAT,           2 },
+	{ 91,  ImageIO::PIXEL_FORMAT_R16G16B16A16_UNORM,  2 },
+	{ 97,  ImageIO::PIXEL_FORMAT_R16G16B16A16_FLOAT,  2 },
 };
+
+const FormatPair* FindFormat( uint32_t vkFormat )
+{
+	for( const FormatPair& pair : s_formats )
+	{
+		if( pair.vkFormat == vkFormat )
+		{
+			return &pair;
+		}
+	}
+	return nullptr;
+}
 
 ImageIO::PixelFormat ToPixelFormat( uint32_t vkFormat )
 {
@@ -189,8 +215,8 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 	if( format == PIXEL_FORMAT_UNKNOWN )
 	{
 		return Result( Result::HEADER_NOT_SUPPORTED,
-			"KTX2 VkFormat %u is not one of the ASTC formats this handler carries: 157/158 4x4, "
-			"165/166 6x6, 171/172 8x8",
+			"KTX2 VkFormat %u is not one this handler carries: ASTC 157/158 4x4, 165/166 6x6, "
+			"171/172 8x8; uncompressed 9 R8, 37/43 RGBA8, 76 R16F, 91 RGBA16, 97 RGBA16F",
 			header.vkFormat );
 	}
 
@@ -204,10 +230,16 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 			header.faceCount, header.layerCount );
 	}
 
-	if( header.pixelWidth == 0 || header.pixelDepth > 1 )
+	if( header.pixelWidth == 0 )
 	{
 		return Result::INVALID_HEADER;
 	}
+
+	// KTX2 spells "not a 3D texture" as pixelDepth 0, so anything above 1 is a volume. A volume
+	// of a block format is depth-sliced: every slice is a 2D image of the format's blocks, which
+	// is what Vulkan's 3D image of an ASTC format holds and what GetMipSize counts (blocks across
+	// times blocks down times the level's depth). The handler carries no 3D block footprint.
+	const uint32_t depth = std::max( header.pixelDepth, 1u );
 
 	// levelCount 0 means "generate the mip chain at load time", which nothing here does; one
 	// level is stored either way, so it is read as one and the caller gets what the file holds.
@@ -236,8 +268,12 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 
 	const uint32_t width = std::max( header.pixelWidth >> skipCount, 1u );
 	const uint32_t height = std::max( std::max( header.pixelHeight, 1u ) >> skipCount, 1u );
+	// Depth goes through the same shift as the other two axes: a volume's mip chain halves all
+	// three, and GetMipDepth() applies the level to whatever base this is given.
+	const uint32_t baseDepth = std::max( depth >> skipCount, 1u );
 
-	const BitmapDimensions dimensions( TEX_TYPE_2D, format, width, height, 1, mipCount );
+	const BitmapDimensions dimensions( baseDepth > 1 ? TEX_TYPE_3D : TEX_TYPE_2D, format,
+		width, height, baseDepth, mipCount );
 	if( !bitmap.CreateFromBitmapDimensions( dimensions ) )
 	{
 		return Result::ERROR_CREATING_BITMAP;
@@ -305,7 +341,9 @@ Result IsSaveSupported( const BitmapDimensions& bd )
 	{
 		return Result::SAVE_NOT_SUPPORTED;
 	}
-	if( bd.GetType() != TEX_TYPE_2D || bd.GetArraySize() > 1 )
+	// 2D and 3D, no arrays and no cube maps (those are M3's subject). A 3D block format is
+	// written depth-sliced, the layout the reader takes.
+	if( ( bd.GetType() != TEX_TYPE_2D && bd.GetType() != TEX_TYPE_3D ) || bd.GetArraySize() > 1 )
 	{
 		return Result::SAVE_NOT_SUPPORTED;
 	}
@@ -339,12 +377,14 @@ Result Save( const ImageIO::HostBitmap& image, ICcpStream& output, const Metadat
 	KtxHeader header = KtxHeader();
 	std::memcpy( header.identifier, s_identifier, sizeof( s_identifier ) );
 	header.vkFormat = ToVkFormat( dimensions.GetFormat() );
-	// 1 for a block-compressed format: typeSize is the size of the *channel* type for endian
-	// conversion, and a block has no channels to swap (specification section 3.3).
-	header.typeSize = 1;
+	const FormatPair* pair = FindFormat( header.vkFormat );
+	// typeSize is the size of the *channel* type for endian conversion; 1 for a block format,
+	// which has no channels to swap (specification section 3.3).
+	header.typeSize = pair != nullptr ? pair->channelBytes : 1;
 	header.pixelWidth = dimensions.GetWidth();
 	header.pixelHeight = dimensions.GetHeight();
-	header.pixelDepth = 0;   // 0, not 1: KTX2 spells "not a 3D texture" as zero.
+	// 0, not 1: KTX2 spells "not a 3D texture" as zero.
+	header.pixelDepth = dimensions.GetType() == TEX_TYPE_3D ? dimensions.GetDepth() : 0;
 	header.layerCount = 0;   // 0, not 1: likewise "not an array".
 	header.faceCount = 1;
 	header.levelCount = levelCount;

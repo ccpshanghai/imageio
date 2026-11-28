@@ -61,6 +61,56 @@ void AssertRoundTrips( PixelFormat format, uint32_t width, uint32_t height, uint
 	}
 }
 
+
+// A volume, for the 3D half of the handler. The same per-level seed as MakeAstc, so a mip that
+// lands in the wrong place shows up as a whole level of the wrong byte rather than as a subtle
+// difference.
+HostBitmap MakeVolume( PixelFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipCount, uint8_t seed )
+{
+	HostBitmap bitmap;
+	const BitmapDimensions dimensions( TEX_TYPE_3D, format, width, height, depth, mipCount );
+	EXPECT_TRUE( bitmap.CreateFromBitmapDimensions( dimensions ) );
+
+	for( uint32_t level = 0; level < bitmap.GetTrueMipCount(); ++level )
+	{
+		uint8_t* data = reinterpret_cast<uint8_t*>( bitmap.GetMipRawData( level ) );
+		const size_t size = bitmap.GetMipSize( level );
+		for( size_t i = 0; i < size; ++i )
+		{
+			data[i] = uint8_t( seed + level * 17 + ( i & 0x3F ) );
+		}
+	}
+	return bitmap;
+}
+
+void AssertVolumeRoundTrips( PixelFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipCount )
+{
+	const HostBitmap written = MakeVolume( format, width, height, depth, mipCount, 0x20 );
+	ASSERT_TRUE( written.IsValid() );
+
+	WriteMemoryStream out;
+	ASSERT_TRUE( SaveImage( L"synthetic.ktx2", written, out ) );
+
+	HostBitmap read;
+	ReadMemoryStream in( out.GetData(), out.GetDataSize() );
+	ASSERT_TRUE( ReadImage( in, LoadParameters( L"synthetic.ktx2" ), read ) );
+
+	EXPECT_EQ( TEX_TYPE_3D, read.GetType() );
+	EXPECT_EQ( written.GetFormat(), read.GetFormat() );
+	EXPECT_EQ( written.GetWidth(), read.GetWidth() );
+	EXPECT_EQ( written.GetHeight(), read.GetHeight() );
+	EXPECT_EQ( written.GetDepth(), read.GetDepth() );
+	EXPECT_EQ( written.GetTrueMipCount(), read.GetTrueMipCount() );
+
+	ASSERT_EQ( written.GetRawDataSize(), read.GetRawDataSize() );
+	for( uint32_t level = 0; level < written.GetTrueMipCount(); ++level )
+	{
+		const size_t size = written.GetMipSize( level );
+		EXPECT_EQ( 0, memcmp( written.GetMipRawData( level ), read.GetMipRawData( level ), size ) )
+			<< "level " << level << " of " << written.GetTrueMipCount();
+	}
+}
+
 // A header good enough to reach the check under test, so that each refusal test changes exactly
 // one field and cannot accidentally be refused for the wrong reason.
 std::vector<uint8_t> MinimalHeader( uint32_t vkFormat, uint32_t supercompression )
@@ -144,6 +194,11 @@ TEST( KtxHandler, AMipChainSurvivesTheSmallestFirstOrdering )
 	// reason.
 	AssertRoundTrips( PIXEL_FORMAT_ASTC_4x4_UNORM, 32, 32, 6 );
 	AssertRoundTrips( PIXEL_FORMAT_ASTC_6x6_UNORM, 64, 64, 4 );
+	// An 8x8 6x6 chain of 4 levels: HostBitmap's level offsets counted 4-texel block rows, so
+	// levels 2 and 3 were read past the end of the 112-byte bitmap (an ASan report, not a
+	// mismatch here: the write and the read-back were wrong the same way).
+	AssertRoundTrips( PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 8, 8, 4 );
+	AssertRoundTrips( PIXEL_FORMAT_ASTC_8x8_UNORM, 16, 16, 5 );
 }
 
 TEST( KtxHandler, RefusesSupercompressionByName )
@@ -267,4 +322,99 @@ TEST( KtxHandler, ReadsAChainWhoseLevelSizesAreStatedIndependently )
 		EXPECT_EQ( uint8_t( 0x10 + level ),
 			*reinterpret_cast<const uint8_t*>( bitmap.GetMipRawData( level ) ) ) << "level " << level;
 	}
+}
+
+
+TEST( KtxHandler, RoundTripsTheUncompressedFormatsTheCacheShips )
+{
+	// What the mobile cache actually ships after requirement 9 and 13: 8-bit RGBA for colour and
+	// widened 24-bit sources, single channel masks, 16-bit UNORM, and half float for the lookup
+	// tables that used to be 32-bit float.
+	AssertRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 16, 8, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 16, 8, 3 );
+	AssertRoundTrips( PIXEL_FORMAT_R8_UNORM, 16, 8, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R16G16B16A16_UNORM, 8, 8, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R16_FLOAT, 1024, 1, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_R16G16B16A16_FLOAT, 512, 1, 1 );
+}
+
+TEST( KtxHandler, WritesTheVulkanFormatNumbers )
+{
+	// The round trips above read through the same table they write through, so a wrong number
+	// survives them. These are VkFormat values from vulkan_core.h; R16_SFLOAT is 76 (54 is the
+	// DXGI number for R16_FLOAT, and as a VkFormat it means A8B8G8R8_SSCALED_PACK32).
+	const std::pair<PixelFormat, uint32_t> expected[] = {
+		{ PIXEL_FORMAT_R8_UNORM, 9 },
+		{ PIXEL_FORMAT_R8G8B8A8_UNORM, 37 },
+		{ PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 43 },
+		{ PIXEL_FORMAT_R16_FLOAT, 76 },
+		{ PIXEL_FORMAT_R16G16B16A16_UNORM, 91 },
+		{ PIXEL_FORMAT_R16G16B16A16_FLOAT, 97 },
+		{ PIXEL_FORMAT_ASTC_4x4_UNORM, 157 },
+		{ PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 166 },
+		{ PIXEL_FORMAT_ASTC_8x8_UNORM, 171 },
+	};
+	for( const auto& [format, vkFormat] : expected )
+	{
+		const HostBitmap written = MakeAstc( format, 16, 16, 1, 0x40 );
+		ASSERT_TRUE( written.IsValid() );
+		WriteMemoryStream out;
+		ASSERT_TRUE( SaveImage( L"synthetic.ktx2", written, out ) );
+		ASSERT_GE( out.GetDataSize(), 16u );
+		uint32_t header = 0;
+		memcpy( &header, static_cast<const uint8_t*>( out.GetData() ) + 12, 4 );
+		EXPECT_EQ( vkFormat, header ) << "pixel format " << format;
+	}
+}
+
+TEST( KtxHandler, RoundTripsAVolume )
+{
+	// pixelDepth is 0 in KTX2 for "not a volume", so a writer that forgets it produces a 2D file
+	// whose level sizes are a quarter of what the index says -- caught by the reader's size check
+	// rather than by this assertion, which wants the depth to survive as well.
+	AssertVolumeRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 4, 1 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 8, 3 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_R16_FLOAT, 32, 32, 32, 2 );
+}
+
+TEST( KtxHandler, RoundTripsADepthSlicedAstcVolume )
+{
+	// Each slice is a 2D image of ASTC blocks (Vulkan's 3D image of a 2D ASTC format). The
+	// sizes are the ones that go wrong first: 6x6 over 32 texels leaves a partial block, and the
+	// smaller levels halve the depth as well as the width and height.
+	AssertVolumeRoundTrips( PIXEL_FORMAT_ASTC_4x4_UNORM, 8, 8, 4, 1 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_ASTC_6x6_UNORM, 32, 32, 32, 6 );
+	AssertVolumeRoundTrips( PIXEL_FORMAT_ASTC_8x8_UNORM, 64, 64, 16, 7 );
+}
+
+TEST( KtxHandler, ReadsAnAstcVolumeLevelByItsSlicedSize )
+{
+	// A 4x4x4 volume of ASTC 4x4 holds one block per slice: 4 x 16 bytes. A reader that took the
+	// level as one 2D image would want 16 and refuse the file; one that ignored the depth would
+	// read a quarter of it.
+	std::vector<uint8_t> bytes = MinimalHeader( 157, 0 );
+	const uint32_t depth = 4;
+	memcpy( bytes.data() + 28, &depth, 4 );
+	const uint64_t offset = bytes.size(), length = 4 * 16;
+	memcpy( bytes.data() + 80, &offset, 8 );
+	memcpy( bytes.data() + 88, &length, 8 );
+	memcpy( bytes.data() + 96, &length, 8 );
+	bytes.resize( bytes.size() + length, 0x5a );
+
+	HostBitmap read;
+	ReadMemoryStream in( bytes.data(), bytes.size() );
+	ASSERT_TRUE( ReadImage( in, LoadParameters( L"sliced.ktx2" ), read ) );
+	EXPECT_EQ( TEX_TYPE_3D, read.GetType() );
+	EXPECT_EQ( PIXEL_FORMAT_ASTC_4x4_UNORM, read.GetFormat() );
+	EXPECT_EQ( 4u, read.GetDepth() );
+	EXPECT_EQ( length, read.GetMipSize( 0 ) );
+}
+
+TEST( KtxHandler, SavesAVolumeOfABlockFormat )
+{
+	const BitmapDimensions volume( TEX_TYPE_3D, PIXEL_FORMAT_ASTC_4x4_UNORM, 8, 8, 4, 1 );
+	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( volume ).code );
+
+	const BitmapDimensions flat( TEX_TYPE_2D, PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, 1 );
+	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( flat ).code );
 }

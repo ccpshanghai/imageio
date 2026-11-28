@@ -1,6 +1,8 @@
 // Copyright © 2023 CCP ehf.
 
 #include "StdAfx.h"
+
+#if IMAGEIO_OPENVDB
 #include "NanoVdbSupport.h"
 #include "HostBitmap.h"
 
@@ -486,3 +488,4 @@ std::vector<uint8_t> DownsampleVTA( const void* source, size_t sourceSize )
 
 
 }
+#endif  // IMAGEIO_OPENVDB
