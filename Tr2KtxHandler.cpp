@@ -89,7 +89,7 @@ const FormatPair s_formats[] = {
 	{ 9,   ImageIO::PIXEL_FORMAT_R8_UNORM,            1 },
 	{ 37,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM,      1 },
 	{ 43,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 1 },
-	{ 54,  ImageIO::PIXEL_FORMAT_R16_FLOAT,           2 },
+	{ 76,  ImageIO::PIXEL_FORMAT_R16_FLOAT,           2 },
 	{ 91,  ImageIO::PIXEL_FORMAT_R16G16B16A16_UNORM,  2 },
 	{ 97,  ImageIO::PIXEL_FORMAT_R16G16B16A16_FLOAT,  2 },
 };
@@ -222,7 +222,7 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 	{
 		return Result( Result::HEADER_NOT_SUPPORTED,
 			"KTX2 VkFormat %u is not one this handler carries: ASTC 157/158 4x4, 165/166 6x6, "
-			"171/172 8x8; uncompressed 9 R8, 37/43 RGBA8, 54 R16F, 91 RGBA16, 97 RGBA16F",
+			"171/172 8x8; uncompressed 9 R8, 37/43 RGBA8, 76 R16F, 91 RGBA16, 97 RGBA16F",
 			header.vkFormat );
 	}
 

@@ -338,6 +338,35 @@ TEST( KtxHandler, RoundTripsTheUncompressedFormatsTheCacheShips )
 	AssertRoundTrips( PIXEL_FORMAT_R16G16B16A16_FLOAT, 512, 1, 1 );
 }
 
+TEST( KtxHandler, WritesTheVulkanFormatNumbers )
+{
+	// The round trips above read through the same table they write through, so a wrong number
+	// survives them. These are VkFormat values from vulkan_core.h; R16_SFLOAT is 76 (54 is the
+	// DXGI number for R16_FLOAT, and as a VkFormat it means A8B8G8R8_SSCALED_PACK32).
+	const std::pair<PixelFormat, uint32_t> expected[] = {
+		{ PIXEL_FORMAT_R8_UNORM, 9 },
+		{ PIXEL_FORMAT_R8G8B8A8_UNORM, 37 },
+		{ PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 43 },
+		{ PIXEL_FORMAT_R16_FLOAT, 76 },
+		{ PIXEL_FORMAT_R16G16B16A16_UNORM, 91 },
+		{ PIXEL_FORMAT_R16G16B16A16_FLOAT, 97 },
+		{ PIXEL_FORMAT_ASTC_4x4_UNORM, 157 },
+		{ PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 166 },
+		{ PIXEL_FORMAT_ASTC_8x8_UNORM, 171 },
+	};
+	for( const auto& [format, vkFormat] : expected )
+	{
+		const HostBitmap written = MakeAstc( format, 16, 16, 1, 0x40 );
+		ASSERT_TRUE( written.IsValid() );
+		WriteMemoryStream out;
+		ASSERT_TRUE( SaveImage( L"synthetic.ktx2", written, out ) );
+		ASSERT_GE( out.GetDataSize(), 16u );
+		uint32_t header = 0;
+		memcpy( &header, static_cast<const uint8_t*>( out.GetData() ) + 12, 4 );
+		EXPECT_EQ( vkFormat, header ) << "pixel format " << format;
+	}
+}
+
 TEST( KtxHandler, RoundTripsAVolume )
 {
 	// pixelDepth is 0 in KTX2 for "not a volume", so a writer that forgets it produces a 2D file
