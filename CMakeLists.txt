@@ -113,10 +113,14 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
         # Install rule for available public headers
         install(FILES ${PUBLIC_HEADER_FILES} DESTINATION include)
 
+        set(IMAGEIO_VENDOR_DEPENDENCIES JPEG PNG ZLIB)
+        if(IMAGEIO_OPENVDB)
+            list(APPEND IMAGEIO_VENDOR_DEPENDENCIES NanoVDB)
+        endif()
         configure_ccp_vendor_config_file(
             TARGET CcpImageIO
             DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/carbon-imageioConfig.cmake"
-            DEPENDENCIES JPEG PNG ZLIB NanoVDB
+            DEPENDENCIES ${IMAGEIO_VENDOR_DEPENDENCIES}
         )
         install(FILES ${CMAKE_CURRENT_BINARY_DIR}/carbon-imageioConfig.cmake DESTINATION .)
     else ()

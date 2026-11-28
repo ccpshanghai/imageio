@@ -5,6 +5,9 @@ include(CMakeFindDependencyMacro)
 find_dependency(PNG CONFIG REQUIRED)
 find_dependency(libjpeg-turbo CONFIG REQUIRED)
 find_dependency(zlib-ng CONFIG REQUIRED)
-find_dependency(OpenVDB REQUIRED)
+# Only when the library was built with NanoVDB support (IMAGEIO_OPENVDB); the mobile builds are not.
+if(@IMAGEIO_OPENVDB@)
+    find_dependency(OpenVDB REQUIRED)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/carbon-imageioTargets.cmake")
