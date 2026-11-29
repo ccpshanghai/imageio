@@ -111,6 +111,61 @@ void AssertVolumeRoundTrips( PixelFormat format, uint32_t width, uint32_t height
 	}
 }
 
+// A cube map: a different seed per face as well as per level, so a face read into the wrong
+// place shows up as a whole face of the wrong bytes.
+HostBitmap MakeCube( PixelFormat format, uint32_t size, uint32_t mipCount )
+{
+	HostBitmap bitmap;
+	const BitmapDimensions dimensions( TEX_TYPE_CUBE, format, size, size, 1, mipCount );
+	EXPECT_TRUE( bitmap.CreateFromBitmapDimensions( dimensions ) );
+	for( uint32_t face = 0; face < bitmap.GetArraySize(); ++face )
+	{
+		for( uint32_t level = 0; level < bitmap.GetTrueMipCount(); ++level )
+		{
+			uint8_t* data = reinterpret_cast<uint8_t*>( bitmap.GetMipRawData( level, face ) );
+			const size_t bytes = bitmap.GetMipSize( level );
+			for( size_t i = 0; i < bytes; ++i )
+			{
+				data[i] = uint8_t( face * 41 + level * 17 + ( i & 0x3F ) );
+			}
+		}
+	}
+	return bitmap;
+}
+
+void AssertCubeRoundTrips( PixelFormat format, uint32_t size, uint32_t mipCount )
+{
+	const HostBitmap written = MakeCube( format, size, mipCount );
+	ASSERT_TRUE( written.IsValid() );
+
+	WriteMemoryStream out;
+	ASSERT_TRUE( SaveImage( L"synthetic.ktx2", written, out ) );
+	uint32_t faceCount = 0;
+	memcpy( &faceCount, static_cast<const uint8_t*>( out.GetData() ) + 36, 4 );
+	EXPECT_EQ( 6u, faceCount );
+
+	HostBitmap read;
+	ReadMemoryStream in( out.GetData(), out.GetDataSize() );
+	ASSERT_TRUE( ReadImage( in, LoadParameters( L"synthetic.ktx2" ), read ) );
+
+	EXPECT_EQ( TEX_TYPE_CUBE, read.GetType() );
+	EXPECT_EQ( 6u, read.GetArraySize() );
+	EXPECT_EQ( written.GetFormat(), read.GetFormat() );
+	EXPECT_EQ( size, read.GetWidth() );
+	EXPECT_EQ( size, read.GetHeight() );
+	EXPECT_EQ( written.GetTrueMipCount(), read.GetTrueMipCount() );
+	ASSERT_EQ( written.GetRawDataSize(), read.GetRawDataSize() );
+	for( uint32_t face = 0; face < 6; ++face )
+	{
+		for( uint32_t level = 0; level < written.GetTrueMipCount(); ++level )
+		{
+			EXPECT_EQ( 0, memcmp( written.GetMipRawData( level, face ), read.GetMipRawData( level, face ),
+							  written.GetMipSize( level ) ) )
+				<< "face " << face << " level " << level;
+		}
+	}
+}
+
 // A header good enough to reach the check under test, so that each refusal test changes exactly
 // one field and cannot accidentally be refused for the wrong reason.
 std::vector<uint8_t> MinimalHeader( uint32_t vkFormat, uint32_t supercompression )
@@ -353,6 +408,8 @@ TEST( KtxHandler, WritesTheVulkanFormatNumbers )
 		{ PIXEL_FORMAT_ASTC_4x4_UNORM, 157 },
 		{ PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 166 },
 		{ PIXEL_FORMAT_ASTC_8x8_UNORM, 171 },
+		{ PIXEL_FORMAT_ASTC_4x4_SFLOAT, 1000066000u },
+		{ PIXEL_FORMAT_ASTC_6x6_SFLOAT, 1000066004u },
 	};
 	for( const auto& [format, vkFormat] : expected )
 	{
@@ -417,4 +474,72 @@ TEST( KtxHandler, SavesAVolumeOfABlockFormat )
 
 	const BitmapDimensions flat( TEX_TYPE_2D, PIXEL_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, 1 );
 	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( flat ).code );
+}
+
+TEST( KtxHandler, RoundTripsAnAstcHdrCubeMap )
+{
+	// Requirement 20: a cube map of ASTC HDR reads back with the right face count, size, format
+	// and mip count. 6x6 at a size that is not a multiple of 6, so the last block per row is
+	// partial, and a full chain down to 1x1.
+	AssertCubeRoundTrips( PIXEL_FORMAT_ASTC_6x6_SFLOAT, 64, 7 );
+	AssertCubeRoundTrips( PIXEL_FORMAT_ASTC_4x4_SFLOAT, 32, 1 );
+}
+
+TEST( KtxHandler, RoundTripsLdrAndUncompressedCubeMaps )
+{
+	// The two other cube maps the mobile content has: reflection maps as ASTC LDR 4x4 and small
+	// blurred ones left uncompressed (RGBA8).
+	AssertCubeRoundTrips( PIXEL_FORMAT_ASTC_4x4_UNORM_SRGB, 128, 8 );
+	AssertCubeRoundTrips( PIXEL_FORMAT_R8G8B8A8_UNORM, 32, 6 );
+}
+
+TEST( KtxHandler, ACubeMapLevelHoldsItsSixFacesInOrder )
+{
+	// Built by hand, not by the writer, so the reader's layout is checked against the
+	// specification and not against itself: one level of six 4x4 ASTC faces, each face's block
+	// filled with its own index.
+	std::vector<uint8_t> bytes = MinimalHeader( 1000066000u, 0 );
+	auto word = [&]( size_t offset, uint32_t value ) { memcpy( bytes.data() + offset, &value, 4 ); };
+	word( 36, 6 );  // faceCount
+	const uint64_t length = 6 * 16;
+	memcpy( bytes.data() + 88, &length, 8 );
+	memcpy( bytes.data() + 96, &length, 8 );
+	for( uint8_t face = 0; face < 6; ++face )
+	{
+		bytes.insert( bytes.end(), 16, face );
+	}
+
+	HostBitmap read;
+	ReadMemoryStream in( bytes.data(), bytes.size() );
+	ASSERT_TRUE( ReadImage( in, LoadParameters( L"cube.ktx2" ), read ) );
+	EXPECT_EQ( TEX_TYPE_CUBE, read.GetType() );
+	EXPECT_EQ( PIXEL_FORMAT_ASTC_4x4_SFLOAT, read.GetFormat() );
+	for( uint32_t face = 0; face < 6; ++face )
+	{
+		EXPECT_EQ( char( face ), read.GetMipRawData( 0, face )[0] ) << "face " << face;
+		EXPECT_EQ( char( face ), read.GetMipRawData( 0, face )[15] ) << "face " << face;
+	}
+}
+
+TEST( KtxHandler, RefusesAFaceCountThatIsNeitherOneNorSix )
+{
+	std::vector<uint8_t> bytes = MinimalHeader( 157, 0 );
+	const uint32_t three = 3;
+	memcpy( bytes.data() + 36, &three, 4 );
+	EXPECT_EQ( Result::HEADER_NOT_SUPPORTED, ReadHeaderOnly( bytes ).code );
+}
+
+TEST( KtxHandler, RefusesACubeMapWithFacesThatAreNotSquare )
+{
+	std::vector<uint8_t> bytes = MinimalHeader( 157, 0 );
+	const uint32_t six = 6, eight = 8;
+	memcpy( bytes.data() + 36, &six, 4 );
+	memcpy( bytes.data() + 20, &eight, 4 );  // 8 wide, 4 high
+	EXPECT_EQ( Result::INVALID_HEADER, ReadHeaderOnly( bytes ).code );
+}
+
+TEST( KtxHandler, SavesACubeMap )
+{
+	const BitmapDimensions cube( TEX_TYPE_CUBE, PIXEL_FORMAT_ASTC_6x6_SFLOAT, 64, 64, 1, 1 );
+	EXPECT_EQ( Result::OK, Ktx::IsSaveSupported( cube ).code );
 }
