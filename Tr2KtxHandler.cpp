@@ -86,9 +86,15 @@ const FormatPair s_formats[] = {
 	{ 166, ImageIO::PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 1 },
 	{ 171, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM,      1 },
 	{ 172, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB, 1 },
+	// ASTC HDR, VK_EXT_texture_compression_astc_hdr (promoted to Vulkan 1.3): the extension's
+	// values, 1000066000 + the footprint's index (4x4 is 0, 6x6 is 4), checked against
+	// vulkan_core.h.
+	{ 1000066000u, ImageIO::PIXEL_FORMAT_ASTC_4x4_SFLOAT, 1 },
+	{ 1000066004u, ImageIO::PIXEL_FORMAT_ASTC_6x6_SFLOAT, 1 },
 	{ 9,   ImageIO::PIXEL_FORMAT_R8_UNORM,            1 },
 	{ 37,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM,      1 },
 	{ 43,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 1 },
+	{ 70,  ImageIO::PIXEL_FORMAT_R16_UNORM,           2 },   // single-channel 16-bit tables
 	{ 76,  ImageIO::PIXEL_FORMAT_R16_FLOAT,           2 },
 	{ 91,  ImageIO::PIXEL_FORMAT_R16G16B16A16_UNORM,  2 },
 	{ 97,  ImageIO::PIXEL_FORMAT_R16G16B16A16_FLOAT,  2 },
@@ -216,23 +222,32 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 	{
 		return Result( Result::HEADER_NOT_SUPPORTED,
 			"KTX2 VkFormat %u is not one this handler carries: ASTC 157/158 4x4, 165/166 6x6, "
-			"171/172 8x8; uncompressed 9 R8, 37/43 RGBA8, 76 R16F, 91 RGBA16, 97 RGBA16F",
+			"171/172 8x8; ASTC HDR 1000066000 4x4, 1000066004 6x6; uncompressed 9 R8, 37/43 RGBA8, "
+			"70 R16, 76 R16F, 91 RGBA16, 97 RGBA16F",
 			header.vkFormat );
 	}
 
-	// faceCount 6 is a cube map and layerCount above 0 is an array; both are legal KTX2 and
-	// neither is what the M3 transcode stage emits. Named rather than silently read as a taller
-	// 2D image, which is what ignoring them would amount to.
-	if( header.faceCount > 1 || header.layerCount > 1 )
+	// faceCount 6 is a cube map, read as one; layerCount above 1 is an array, which nothing
+	// emits. Any other face count is not legal KTX2 (section 3.6: 1 or 6). Named rather than
+	// silently read as a taller 2D image, which is what ignoring them would amount to.
+	if( ( header.faceCount != 1 && header.faceCount != 6 ) || header.layerCount > 1 )
 	{
 		return Result( Result::HEADER_NOT_SUPPORTED,
-			"KTX2 faceCount %u layerCount %u; this handler reads plain 2D images only",
+			"KTX2 faceCount %u layerCount %u; this handler reads 2D images, volumes and cube maps, "
+			"not arrays",
 			header.faceCount, header.layerCount );
 	}
+	const bool cube = header.faceCount == 6;
 
 	if( header.pixelWidth == 0 )
 	{
 		return Result::INVALID_HEADER;
+	}
+	// A cube map's faces are square and 2D (section 3.6).
+	if( cube && ( header.pixelHeight != header.pixelWidth || header.pixelDepth > 1 ) )
+	{
+		return Result( Result::INVALID_HEADER, "KTX2 cube map of %ux%ux%u; faces must be square and 2D",
+			header.pixelWidth, header.pixelHeight, header.pixelDepth );
 	}
 
 	// KTX2 spells "not a 3D texture" as pixelDepth 0, so anything above 1 is a volume. A volume
@@ -272,8 +287,8 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 	// three, and GetMipDepth() applies the level to whatever base this is given.
 	const uint32_t baseDepth = std::max( depth >> skipCount, 1u );
 
-	const BitmapDimensions dimensions( baseDepth > 1 ? TEX_TYPE_3D : TEX_TYPE_2D, format,
-		width, height, baseDepth, mipCount );
+	const BitmapDimensions dimensions( cube ? TEX_TYPE_CUBE : baseDepth > 1 ? TEX_TYPE_3D : TEX_TYPE_2D,
+		format, width, height, baseDepth, mipCount );
 	if( !bitmap.CreateFromBitmapDimensions( dimensions ) )
 	{
 		return Result::ERROR_CREATING_BITMAP;
@@ -292,10 +307,19 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 	// therefore fill mip 0 with the smallest image and get progressively more wrong, while
 	// producing exactly the right number of bytes. Seeking per level makes the physical order
 	// irrelevant, which is what the index is for.
+	//
+	// A cube map's level holds its six faces one after the other, +X -X +Y -Y +Z -Z (section 3.10:
+	// "for each face"), the same order as CubemapFace. HostBitmap keeps each face's whole mip
+	// chain together instead, so each face is read into its own place. No padding between faces:
+	// cubePadding rounds a face to a multiple of 4 bytes, and the cube maps this library writes
+	// (16-byte blocks, RGBA texels) already are; an R8 or R16F cube with a face of odd byte size
+	// would need padding that neither half handles, and nothing emits one.
+	const uint32_t faces = cube ? 6u : 1u;
 	for( uint32_t level = 0; level < mipCount; ++level )
 	{
 		const KtxLevel& entry = levels[skipCount + level];
-		const size_t expected = dimensions.GetMipSize( level );
+		const size_t faceBytes = dimensions.GetMipSize( level );
+		const size_t expected = faceBytes * faces;
 
 		if( entry.byteLength != expected )
 		{
@@ -314,10 +338,13 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 			bitmap.Destroy();
 			return Result::READ_FAILURE;
 		}
-		if( stream.Read( bitmap.GetMipRawData( level ), ptrdiff_t( expected ) ) == -1 )
+		for( uint32_t face = 0; face < faces; ++face )
 		{
-			bitmap.Destroy();
-			return Result::READ_FAILURE;
+			if( stream.Read( bitmap.GetMipRawData( level, face ), ptrdiff_t( faceBytes ) ) == -1 )
+			{
+				bitmap.Destroy();
+				return Result::READ_FAILURE;
+			}
 		}
 	}
 
@@ -341,8 +368,13 @@ Result IsSaveSupported( const BitmapDimensions& bd )
 	{
 		return Result::SAVE_NOT_SUPPORTED;
 	}
-	// 2D and 3D, no arrays and no cube maps (those are M3's subject). A 3D block format is
-	// written depth-sliced, the layout the reader takes.
+	// 2D, 3D and cube maps; no arrays. A 3D block format is written depth-sliced, the layout the
+	// reader takes; a cube map as faceCount 6.
+	if( bd.GetType() == TEX_TYPE_CUBE )
+	{
+		return bd.GetArraySize() == 6 && bd.GetWidth() == bd.GetHeight() ? Result( Result::OK )
+																		 : Result( Result::SAVE_NOT_SUPPORTED );
+	}
 	if( ( bd.GetType() != TEX_TYPE_2D && bd.GetType() != TEX_TYPE_3D ) || bd.GetArraySize() > 1 )
 	{
 		return Result::SAVE_NOT_SUPPORTED;
@@ -386,7 +418,9 @@ Result Save( const ImageIO::HostBitmap& image, ICcpStream& output, const Metadat
 	// 0, not 1: KTX2 spells "not a 3D texture" as zero.
 	header.pixelDepth = dimensions.GetType() == TEX_TYPE_3D ? dimensions.GetDepth() : 0;
 	header.layerCount = 0;   // 0, not 1: likewise "not an array".
-	header.faceCount = 1;
+	const bool cube = dimensions.GetType() == TEX_TYPE_CUBE;
+	const uint32_t faces = cube ? 6u : 1u;
+	header.faceCount = faces;
 	header.levelCount = levelCount;
 	header.supercompressionScheme = 0;
 
@@ -404,7 +438,7 @@ Result Save( const ImageIO::HostBitmap& image, ICcpStream& output, const Metadat
 	for( uint32_t i = 0; i < levelCount; ++i )
 	{
 		const uint32_t level = levelCount - 1 - i;  // smallest first
-		const uint64_t size = dimensions.GetMipSize( level );
+		const uint64_t size = uint64_t( dimensions.GetMipSize( level ) ) * faces;  // every face of the level
 		levels[level].byteOffset = offset;
 		levels[level].byteLength = size;
 		levels[level].uncompressedByteLength = size;  // equal: nothing is supercompressed
@@ -421,12 +455,17 @@ Result Save( const ImageIO::HostBitmap& image, ICcpStream& output, const Metadat
 	}
 
 	// And the payload in the same smallest-first order the offsets just described.
+	// Within a level, the faces in CubemapFace order (the reader's comment says why that is
+	// KTX2's order too).
 	for( uint32_t i = 0; i < levelCount; ++i )
 	{
 		const uint32_t level = levelCount - 1 - i;
-		if( output.Write( image.GetMipRawData( level ), size_t( dimensions.GetMipSize( level ) ) ) == -1 )
+		for( uint32_t face = 0; face < faces; ++face )
 		{
-			return Result::WRITE_FAILURE;
+			if( output.Write( image.GetMipRawData( level, face ), size_t( dimensions.GetMipSize( level ) ) ) == -1 )
+			{
+				return Result::WRITE_FAILURE;
+			}
 		}
 	}
 
