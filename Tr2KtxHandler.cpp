@@ -76,8 +76,9 @@ struct FormatPair
 
 // The block formats this library transcodes to, and the uncompressed ones the mobile content
 // uses: the cache ships 8-bit RGBA and single channel masks, 16-bit UNORM for the one texture
-// that needs the precision, and half float for the lookup tables that used to be 32-bit float
-// (requirement 13). 24-bit RGB sources are widened to 8-bit RGBA before they get here, so there
+// that needs the precision, half float for the lookup tables that used to be 32-bit float
+// (requirement 13), and 32-bit float for the data half float cannot hold (the hangar traffic's
+// world positions; the mobile packages carry no .dds to keep them in). 24-bit RGB sources are widened to 8-bit RGBA before they get here, so there
 // is no RGB8 row: one fewer format for the engine to bind.
 const FormatPair s_formats[] = {
 	{ 157, ImageIO::PIXEL_FORMAT_ASTC_4x4_UNORM,      1 },
@@ -98,6 +99,7 @@ const FormatPair s_formats[] = {
 	{ 76,  ImageIO::PIXEL_FORMAT_R16_FLOAT,           2 },
 	{ 91,  ImageIO::PIXEL_FORMAT_R16G16B16A16_UNORM,  2 },
 	{ 97,  ImageIO::PIXEL_FORMAT_R16G16B16A16_FLOAT,  2 },
+	{ 100, ImageIO::PIXEL_FORMAT_R32_FLOAT,           4 },   // VK_FORMAT_R32_SFLOAT
 };
 
 const FormatPair* FindFormat( uint32_t vkFormat )

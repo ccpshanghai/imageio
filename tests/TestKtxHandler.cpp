@@ -392,6 +392,8 @@ TEST( KtxHandler, RoundTripsTheUncompressedFormatsTheCacheShips )
 	AssertRoundTrips( PIXEL_FORMAT_R16_UNORM, 128, 128, 1 );
 	AssertRoundTrips( PIXEL_FORMAT_R16_FLOAT, 1024, 1, 1 );
 	AssertRoundTrips( PIXEL_FORMAT_R16G16B16A16_FLOAT, 512, 1, 1 );
+	// 32-bit float world positions (the hangar traffic paths), which half float cannot hold.
+	AssertRoundTrips( PIXEL_FORMAT_R32_FLOAT, 512, 4, 1 );
 }
 
 TEST( KtxHandler, WritesTheVulkanFormatNumbers )
@@ -407,6 +409,7 @@ TEST( KtxHandler, WritesTheVulkanFormatNumbers )
 		{ PIXEL_FORMAT_R16_FLOAT, 76 },
 		{ PIXEL_FORMAT_R16G16B16A16_UNORM, 91 },
 		{ PIXEL_FORMAT_R16G16B16A16_FLOAT, 97 },
+		{ PIXEL_FORMAT_R32_FLOAT, 100 },
 		{ PIXEL_FORMAT_ASTC_4x4_UNORM, 157 },
 		{ PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB, 166 },
 		{ PIXEL_FORMAT_ASTC_8x8_UNORM, 171 },
