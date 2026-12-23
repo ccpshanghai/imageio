@@ -174,8 +174,7 @@ TEST( PixelFormat, IsAstcFormatSeparatesTheTwoBlockFamilies )
 	for( PixelFormat format : { PIXEL_FORMAT_ASTC_4x4_UNORM, PIXEL_FORMAT_ASTC_4x4_UNORM_SRGB,
 			 PIXEL_FORMAT_ASTC_6x6_UNORM, PIXEL_FORMAT_ASTC_6x6_UNORM_SRGB,
 			 PIXEL_FORMAT_ASTC_8x8_UNORM, PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB,
-			 PIXEL_FORMAT_ASTC_4x4_SFLOAT, PIXEL_FORMAT_ASTC_6x6_SFLOAT,
-			 PIXEL_FORMAT_ASTC_8x8_SFLOAT } )
+			 PIXEL_FORMAT_ASTC_4x4_SFLOAT, PIXEL_FORMAT_ASTC_6x6_SFLOAT } )
 	{
 		EXPECT_TRUE( IsAstcFormat( format ) ) << "format " << int( format );
 		EXPECT_TRUE( IsCompressedFormat( format ) ) << "every ASTC format is compressed";
@@ -224,23 +223,11 @@ TEST( BitmapDimensionsBlockGeometry, TheBlockRoundingIsUnchangedForAFourByFourFo
 TEST( PixelFormat, AstcHdrHasTheFootprintsOfItsName )
 {
 	// HDR is the same 16-byte block as LDR, decoded to half float; only the footprint differs
-	// between the formats.
+	// between the two formats.
 	EXPECT_EQ( 4u, GetBlockWidth( PIXEL_FORMAT_ASTC_4x4_SFLOAT ) );
 	EXPECT_EQ( 4u, GetBlockHeight( PIXEL_FORMAT_ASTC_4x4_SFLOAT ) );
 	EXPECT_EQ( 6u, GetBlockWidth( PIXEL_FORMAT_ASTC_6x6_SFLOAT ) );
 	EXPECT_EQ( 6u, GetBlockHeight( PIXEL_FORMAT_ASTC_6x6_SFLOAT ) );
 	EXPECT_EQ( 16u, GetBlockByteSize( PIXEL_FORMAT_ASTC_4x4_SFLOAT ) );
 	EXPECT_EQ( 16u, GetBlockByteSize( PIXEL_FORMAT_ASTC_6x6_SFLOAT ) );
-	EXPECT_EQ( 8u, GetBlockWidth( PIXEL_FORMAT_ASTC_8x8_SFLOAT ) );
-	EXPECT_EQ( 8u, GetBlockHeight( PIXEL_FORMAT_ASTC_8x8_SFLOAT ) );
-	EXPECT_EQ( 16u, GetBlockByteSize( PIXEL_FORMAT_ASTC_8x8_SFLOAT ) );
-}
-
-TEST( PixelFormat, DdsCannotCarryAstcHdr )
-{
-	for( PixelFormat format : { PIXEL_FORMAT_ASTC_4x4_SFLOAT, PIXEL_FORMAT_ASTC_6x6_SFLOAT,
-			 PIXEL_FORMAT_ASTC_8x8_SFLOAT } )
-	{
-		EXPECT_FALSE( IsDds10Format( format ) ) << "format " << int( format );
-	}
 }

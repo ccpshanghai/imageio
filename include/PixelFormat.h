@@ -122,11 +122,10 @@ enum PixelFormat
 	PIXEL_FORMAT_ASTC_8x8_UNORM = 104,
 	PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB = 105,
 	// ASTC HDR (VK_EXT_texture_compression_astc_hdr, core in Vulkan 1.3 as an optional feature;
-	// MTLPixelFormatASTC_*_HDR): the same 16-byte blocks decoded to half float, in the footprints
-	// the LDR formats have.
+	// MTLPixelFormatASTC_*_HDR): the same 16-byte blocks decoded to half float. The two
+	// footprints the mobile content uses for HDR cube maps.
 	PIXEL_FORMAT_ASTC_4x4_SFLOAT = 106,
 	PIXEL_FORMAT_ASTC_6x6_SFLOAT = 107,
-	PIXEL_FORMAT_ASTC_8x8_SFLOAT = 108,
 
 	PIXEL_FORMAT_SENTINEL,
 
@@ -166,7 +165,6 @@ inline bool IsCompressedFormat( PixelFormat format )
 	case PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB:
 	case PIXEL_FORMAT_ASTC_4x4_SFLOAT:
 	case PIXEL_FORMAT_ASTC_6x6_SFLOAT:
-	case PIXEL_FORMAT_ASTC_8x8_SFLOAT:
 		return true;
 
 	default:
@@ -226,7 +224,6 @@ inline uint32_t GetBlockByteSize( PixelFormat format )
 	case PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB:
 	case PIXEL_FORMAT_ASTC_4x4_SFLOAT:
 	case PIXEL_FORMAT_ASTC_6x6_SFLOAT:
-	case PIXEL_FORMAT_ASTC_8x8_SFLOAT:
 		return 16;
 
 	default:
@@ -254,7 +251,6 @@ inline bool IsAstcFormat( PixelFormat format )
 	case PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB:
 	case PIXEL_FORMAT_ASTC_4x4_SFLOAT:
 	case PIXEL_FORMAT_ASTC_6x6_SFLOAT:
-	case PIXEL_FORMAT_ASTC_8x8_SFLOAT:
 		return true;
 
 	default:
@@ -331,7 +327,6 @@ inline BlockExtent GetBlockExtent( PixelFormat format )
 
 	case PIXEL_FORMAT_ASTC_8x8_UNORM:
 	case PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB:
-	case PIXEL_FORMAT_ASTC_8x8_SFLOAT:
 		return { 8, 8 };
 
 	default:

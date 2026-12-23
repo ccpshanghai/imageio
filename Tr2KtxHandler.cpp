@@ -88,11 +88,10 @@ const FormatPair s_formats[] = {
 	{ 171, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM,      1 },
 	{ 172, ImageIO::PIXEL_FORMAT_ASTC_8x8_UNORM_SRGB, 1 },
 	// ASTC HDR, VK_EXT_texture_compression_astc_hdr (promoted to Vulkan 1.3): the extension's
-	// values, 1000066000 + the footprint's index (4x4 is 0, 6x6 is 4, 8x8 is 7), checked against
+	// values, 1000066000 + the footprint's index (4x4 is 0, 6x6 is 4), checked against
 	// vulkan_core.h.
 	{ 1000066000u, ImageIO::PIXEL_FORMAT_ASTC_4x4_SFLOAT, 1 },
 	{ 1000066004u, ImageIO::PIXEL_FORMAT_ASTC_6x6_SFLOAT, 1 },
-	{ 1000066007u, ImageIO::PIXEL_FORMAT_ASTC_8x8_SFLOAT, 1 },
 	{ 9,   ImageIO::PIXEL_FORMAT_R8_UNORM,            1 },
 	{ 37,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM,      1 },
 	{ 43,  ImageIO::PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB, 1 },
@@ -225,8 +224,8 @@ Result ReadImage( ICcpStream& stream, const ImageIO::LoadParameters& loadParamet
 	{
 		return Result( Result::HEADER_NOT_SUPPORTED,
 			"KTX2 VkFormat %u is not one this handler carries: ASTC 157/158 4x4, 165/166 6x6, "
-			"171/172 8x8; ASTC HDR 1000066000 4x4, 1000066004 6x6, 1000066007 8x8; "
-			"uncompressed 9 R8, 37/43 RGBA8, 70 R16, 76 R16F, 91 RGBA16, 97 RGBA16F",
+			"171/172 8x8; ASTC HDR 1000066000 4x4, 1000066004 6x6; uncompressed 9 R8, 37/43 RGBA8, "
+			"70 R16, 76 R16F, 91 RGBA16, 97 RGBA16F",
 			header.vkFormat );
 	}
 
