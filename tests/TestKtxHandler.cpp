@@ -415,6 +415,7 @@ TEST( KtxHandler, WritesTheVulkanFormatNumbers )
 		{ PIXEL_FORMAT_ASTC_8x8_UNORM, 171 },
 		{ PIXEL_FORMAT_ASTC_4x4_SFLOAT, 1000066000u },
 		{ PIXEL_FORMAT_ASTC_6x6_SFLOAT, 1000066004u },
+		{ PIXEL_FORMAT_ASTC_8x8_SFLOAT, 1000066007u },
 	};
 	for( const auto& [format, vkFormat] : expected )
 	{
@@ -488,6 +489,14 @@ TEST( KtxHandler, RoundTripsAnAstcHdrCubeMap )
 	// partial, and a full chain down to 1x1.
 	AssertCubeRoundTrips( PIXEL_FORMAT_ASTC_6x6_SFLOAT, 64, 7 );
 	AssertCubeRoundTrips( PIXEL_FORMAT_ASTC_4x4_SFLOAT, 32, 1 );
+	AssertCubeRoundTrips( PIXEL_FORMAT_ASTC_8x8_SFLOAT, 36, 6 );
+}
+
+TEST( KtxHandler, RoundTripsTwoDimensionalAstcHdr )
+{
+	AssertRoundTrips( PIXEL_FORMAT_ASTC_4x4_SFLOAT, 32, 32, 6 );
+	AssertRoundTrips( PIXEL_FORMAT_ASTC_6x6_SFLOAT, 50, 50, 1 );
+	AssertRoundTrips( PIXEL_FORMAT_ASTC_8x8_SFLOAT, 16, 16, 5 );
 }
 
 TEST( KtxHandler, RoundTripsLdrAndUncompressedCubeMaps )
@@ -524,6 +533,65 @@ TEST( KtxHandler, ACubeMapLevelHoldsItsSixFacesInOrder )
 		EXPECT_EQ( char( face ), read.GetMipRawData( 0, face )[0] ) << "face " << face;
 		EXPECT_EQ( char( face ), read.GetMipRawData( 0, face )[15] ) << "face " << face;
 	}
+}
+
+TEST( KtxHandler, ACubeMapChainStoresWholeLevelsSmallestFirst )
+{
+	// Built by hand like the test above. With more than one level the file groups the faces by
+	// level, while HostBitmap groups the levels by face. 8x8 of ASTC 4x4 is four 16-byte blocks
+	// a face, and its 4x4 level is one.
+	const uint32_t levelCount = 2;
+	const uint32_t faceSizes[levelCount] = { 4 * 16, 16 };
+
+	std::vector<uint8_t> bytes = MinimalHeader( 1000066000u, 0 );
+	bytes.resize( 80 + 24 * levelCount );
+	auto word = [&]( size_t offset, uint32_t value ) { memcpy( bytes.data() + offset, &value, 4 ); };
+	word( 20, 8 );  // pixelWidth
+	word( 24, 8 );  // pixelHeight
+	word( 36, 6 );  // faceCount
+	word( 40, levelCount );
+
+	uint64_t offset = bytes.size();
+	for( uint32_t level = levelCount; level-- > 0; )
+	{
+		const uint64_t length = uint64_t( faceSizes[level] ) * 6;
+		memcpy( bytes.data() + 80 + 24 * level, &offset, 8 );
+		memcpy( bytes.data() + 80 + 24 * level + 8, &length, 8 );
+		memcpy( bytes.data() + 80 + 24 * level + 16, &length, 8 );
+		offset += length;
+	}
+	for( uint32_t level = levelCount; level-- > 0; )
+	{
+		for( uint32_t face = 0; face < 6; ++face )
+		{
+			bytes.insert( bytes.end(), faceSizes[level], uint8_t( 0x10 * ( level + 1 ) + face ) );
+		}
+	}
+
+	HostBitmap read;
+	ReadMemoryStream in( bytes.data(), bytes.size() );
+	const Result result = Ktx::ReadImage( in, LoadParameters( L"cube.ktx2" ), read, nullptr );
+	ASSERT_EQ( Result::OK, result.code ) << result.GetErrorMessage();
+	ASSERT_EQ( TEX_TYPE_CUBE, read.GetType() );
+	ASSERT_EQ( levelCount, read.GetTrueMipCount() );
+	for( uint32_t level = 0; level < levelCount; ++level )
+	{
+		for( uint32_t face = 0; face < 6; ++face )
+		{
+			const char expected = char( 0x10 * ( level + 1 ) + face );
+			const char* data = read.GetMipRawData( level, face );
+			EXPECT_EQ( expected, data[0] ) << "face " << face << " level " << level;
+			EXPECT_EQ( expected, data[faceSizes[level] - 1] ) << "face " << face << " level " << level;
+		}
+	}
+}
+
+TEST( KtxHandler, RefusesAnArray )
+{
+	std::vector<uint8_t> bytes = MinimalHeader( 157, 0 );
+	const uint32_t two = 2;
+	memcpy( bytes.data() + 32, &two, 4 );  // layerCount
+	EXPECT_EQ( Result::HEADER_NOT_SUPPORTED, ReadHeaderOnly( bytes ).code );
 }
 
 TEST( KtxHandler, RefusesAFaceCountThatIsNeitherOneNorSix )
